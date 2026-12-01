@@ -8,7 +8,7 @@ const MAX_FILE_SIZE_MB = 500
  *
  * @param {File} file - Archivo de video seleccionado por el usuario.
  * @param {Function} onProgress - Callback opcional con el porcentaje de progreso (0-100).
- * @returns {Promise<{videoId: string, ruta: string}>} Respuesta del backend con el ID y ruta del video.
+ * @returns {Promise<{filename: string, originalFilename: string, filePath: string, fileSize: number, message: string}>} Respuesta del backend con info del video.
  */
 export async function uploadVideo(file, onProgress = null) {
   // Validación de tipo
@@ -41,5 +41,29 @@ export async function uploadVideo(file, onProgress = null) {
   }
 
   const respuesta = await http.post(ENDPOINTS.uploadVideo, formData, config)
+  return respuesta.data
+}
+
+/**
+ * Obtiene un token JWT de corta duración (10 min) para que el agente de visión
+ * pueda acceder al video protegido.
+ *
+ * @param {string} filename - Nombre físico del video (UUID.ext)
+ * @returns {Promise<{filename: string, token: string, videoUrl: string, expiresInSeconds: number}>}
+ */
+export async function getVideoToken(filename) {
+  const respuesta = await http.get(ENDPOINTS.videoToken(filename))
+  return respuesta.data
+}
+
+/**
+ * Obtiene un token JWT para conexión WebSocket a una partida específica.
+ * El token incluye claim 'matchId' para aislamiento de sesiones.
+ *
+ * @param {string} matchId - ID de la partida
+ * @returns {Promise<{matchId: string, token: string, expiresInSeconds: number}>}
+ */
+export async function getMatchWsToken(matchId) {
+  const respuesta = await http.get(ENDPOINTS.matchWsToken(matchId))
   return respuesta.data
 }

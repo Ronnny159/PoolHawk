@@ -83,6 +83,7 @@ class PoolHawkApiClient:
         self, 
         base_url: str, 
         token: Optional[str] = None, 
+        ws_token: Optional[str] = None,
         max_reintentos: int = 4,
         espera: float = 1.0, 
         timeout: float = 10.0, 
@@ -113,8 +114,12 @@ class PoolHawkApiClient:
         self.cola = cola if cola is not None else ColaEventos()
         self._sesion = sesion or requests.Session()
         
+        # Token para REST API (autenticación general)
         if token:
             self._sesion.headers["Authorization"] = f"Bearer {token}"
+        
+        # Token para WebSocket (aislamiento por partida)
+        self.ws_token = ws_token
 
     def _pedir(self, metodo: str, ruta: str, reintentos: Optional[int] = None, **kwargs: Any) -> requests.Response:
         total = reintentos or self.max_reintentos
@@ -127,15 +132,28 @@ class PoolHawkApiClient:
             except (requests.ConnectionError, requests.Timeout) as e:
                 ultimo = e
             else:
-                if r.status_code < 500:
+                # Dejar que _validar_estado decida si reintenta o falla según el código
+                try:
                     return self._validar_estado(metodo, ruta, r)
-                ultimo = requests.HTTPError(f"HTTP {r.status_code}")
+                except ErrorRed:
+                    # Error recuperable -> reintentar
+                    ultimo = requests.HTTPError(f"HTTP {r.status_code}")
+                except ErrorApi:
+                    # Error definitivo -> propagar sin reintentar
+                    raise
                 
             log.warning("%s %s falló (intento %d/%d): %s", metodo, ruta, intento, total, type(ultimo).__name__)
             if intento < total:
                 time.sleep(self.espera)
                 
         raise ErrorRed(f"La API no responde tras {total} intentos") from ultimo
+
+    # --- CLASIFICACIÓN HTTP EXPLÍCITA (Corrección PH-06) ---
+    # Códigos que NO se reintentan (errores definitivos del cliente)
+    CODIGOS_DEFINITIVOS = {400, 401, 403, 404, 409, 415, 422}
+    # Códigos que SÍ se reintentan (errores recuperables)
+    CODIGOS_REINTENTABLES = {408, 429, 500, 502, 503, 504}
+    # 409 es CONFLICTO (versión obsoleta) - se bloquea explícitamente, no reintenta
 
     @staticmethod
     def _validar_estado(metodo: str, ruta: str, r: requests.Response) -> requests.Response:
@@ -144,7 +162,12 @@ class PoolHawkApiClient:
         detalle = (r.text or "")[:200]
         if r.status_code == 409:
             raise ErrorConflicto(f"Conflicto de estado en {metodo} {ruta}: {detalle}", 409)
-        raise ErrorApi(f"La API rechazó {metodo} {ruta} ({r.status_code}): {detalle}", r.status_code)
+        if r.status_code in PoolHawkApiClient.CODIGOS_REINTENTABLES:
+            raise ErrorRed(f"Error recuperable ({r.status_code}) en {metodo} {ruta}: {detalle}", r.status_code)
+        if r.status_code in PoolHawkApiClient.CODIGOS_DEFINITIVOS:
+            raise ErrorApi(f"Error definitivo ({r.status_code}) en {metodo} {ruta}: {detalle}", r.status_code)
+        # Cualquier otro código >= 500 o no catalogado -> reintentable por seguridad
+        raise ErrorRed(f"Error de servidor ({r.status_code}) en {metodo} {ruta}: {detalle}", r.status_code)
 
     @staticmethod
     def _json(r: requests.Response) -> Any:

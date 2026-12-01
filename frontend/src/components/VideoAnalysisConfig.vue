@@ -100,7 +100,7 @@
         <p class="step-subtitle">Ejecuta este comando en tu terminal para analizar el video:</p>
         
         <div class="command-box">
-          <code>python vision_agent.py --source "{{ videoPath }}" --match-id "{{ matchId }}"</code>
+          <code>python vision_agent.py --source "{{ videoPath }}" --match-id "{{ matchId }}" --ws-token "{{ matchWsToken }}"</code>
           <button class="btn-copy" @click="copiarComando" title="Copiar al portapapeles">
             📋 Copiar
           </button>
@@ -110,6 +110,7 @@
           <p><strong>Video:</strong> {{ videoFilename }}</p>
           <p><strong>Jugadores:</strong> {{ jugador1 }} vs {{ jugador2 }}</p>
           <p><strong>Modalidad:</strong> Por Puntos (1 vs 1)</p>
+          <p v-if="matchWsToken"><strong>WS Token:</strong> {{ matchWsToken.substring(0, 20) }}...</p>
         </div>
 
         <!-- Selección de cámara para live tracking -->
@@ -169,7 +170,7 @@
 <script setup>
 import { ref } from 'vue'
 import { toast } from '../utils/toast'
-import { uploadVideo } from '../api/videoAnalysis'
+import { uploadVideo, getVideoToken, getMatchWsToken } from '../api/videoAnalysis'
 import { crearPartidaRapida as apiCrearPartidaRapida } from '../api/matches'
 
 // Estado del flujo
@@ -182,8 +183,9 @@ const uploading = ref(false)
 const uploadProgress = ref(0)
 const uploadError = ref(null)
 const videoSubido = ref(false)
-const videoPath = ref('')
+const videoPath = ref('') // URL completa con token para el agente
 const videoFilename = ref('')
+const videoTokenData = ref(null) // { token, videoUrl, expiresInSeconds }
 
 // Paso 2: Jugadores
 const jugador1 = ref('')
@@ -192,6 +194,7 @@ const creandoPartida = ref(false)
 const crearError = ref(null)
 const partidaCreada = ref(false)
 const matchId = ref('')
+const matchWsToken = ref('') // Token JWT para WebSocket
 
 // Paso 3: Cámara
 const camaraSeleccionada = ref(null) // 'dispositivo', 'droidcam', 'camostudio'
@@ -237,11 +240,20 @@ const iniciarSubida = async () => {
     })
 
     videoSubido.value = true
-    // response.filePath ahora es URL relativa (/api/v1/analysis/video/xxx.mp4)
-    // Construir URL absoluta para el agente de visión
-    const baseUrl = 'http://localhost:8080'
-    videoPath.value = baseUrl + response.filePath
     videoFilename.value = response.filename
+    
+    // Obtener token de acceso al video para el agente de visión
+    try {
+      const tokenData = await getVideoToken(response.filename)
+      videoTokenData.value = tokenData
+      // videoUrl ya viene completa con el token: /api/v1/analysis/video/xxx.mp4?token=xxx
+      // Construir URL absoluta usando la baseURL del http client
+      videoPath.value = tokenData.videoUrl // Ya incluye el token como query param
+    } catch (tokenError) {
+      console.warn('No se pudo obtener token de video:', tokenError)
+      // Fallback: URL sin token (puede fallar si video es protegido)
+      videoPath.value = response.filePath
+    }
     
     toast.success('Video subido. Ahora ingresa los nombres de los jugadores.')
     
@@ -278,6 +290,15 @@ const crearPartidaRapida = async () => {
 
     partidaCreada.value = true
     matchId.value = response.id
+    
+    // Obtener token WebSocket para la partida
+    try {
+      const wsTokenData = await getMatchWsToken(response.id)
+      matchWsToken.value = wsTokenData.token
+    } catch (tokenError) {
+      console.warn('No se pudo obtener token WebSocket:', tokenError)
+    }
+    
     toast.success('Partida creada (' + response.id + '). Copia el comando y ejecútalo.')
     creandoPartida.value = false
   } catch (error) {
@@ -288,7 +309,8 @@ const crearPartidaRapida = async () => {
 }
 
 const copiarComando = async () => {
-  const comando = 'python vision_agent.py --source "' + videoPath.value + '" --match-id "' + matchId.value + '"'
+  // Comando actualizado: usa URL con token y pasa token WS via variable de entorno o argumento
+  const comando = 'python vision_agent.py --source "' + videoPath.value + '" --match-id "' + matchId.value + '" --ws-token "' + matchWsToken.value + '"'
   await navigator.clipboard.writeText(comando)
   toast.success('¡Comando copiado al portapapeles!')
 }

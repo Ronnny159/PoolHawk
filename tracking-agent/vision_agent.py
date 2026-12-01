@@ -152,7 +152,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Agente de Visión PoolHawk")
     parser.add_argument("--match-id", help="ID de la partida; si se indica, los tiros confiables se envían a la API")
     parser.add_argument("--api-url", default="http://localhost:8080", help="URL base del backend")
-    parser.add_argument("--token", default=None, help="JWT opcional para la API")
+    parser.add_argument("--token", default=None, help="JWT opcional para la API (para endpoints autenticados)")
+    parser.add_argument("--ws-token", default=None, help="JWT para conexión WebSocket (claim matchId)")
+    parser.add_argument("--video-token", default=None, help="JWT para acceso a video protegido (10 min)")
     parser.add_argument("--cola", default=".poolhawk_cola.json",
                         help="Archivo donde se guardan los tiros pendientes de envío (sobrevive a reinicios)")
     parser.add_argument("--traza", default=".poolhawk_traza.jsonl",
@@ -211,12 +213,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         raise ValueError("❌ ERROR CRÍTICO: No se pudo determinar una fuente de video. Revisa config_agente.py o usa --profile.")
 
     # ==========================================
-    # APERTURA DE LA CÁMARA
+    # APERTURA DE LA CÁMARA / VIDEO
     # ==========================================
-    print(f"🔌 Intentando abrir: {fuente_resuelta} (Backend: {backend_resuelto})")
+    
+    # Si es una URL de video y tenemos token de video, añadirlo como query param
+    # OpenCV no soporta headers, así que el token va en la URL
+    fuente_final = fuente_resuelta
+    if args.video_token and isinstance(fuente_resuelta, str) and fuente_resuelta.startswith('http'):
+        separador = '&' if '?' in fuente_resuelta else '?'
+        fuente_final = f"{fuente_resuelta}{separador}token={args.video_token}"
+        print(f"🔐 Usando token de video para acceso protegido (10 min)")
+    
+    print(f"🔌 Intentando abrir: {fuente_final} (Backend: {backend_resuelto})")
 
     try:
-        camera = CameraSource(fuente=fuente_resuelta, backend=backend_resuelto)
+        camera = CameraSource(fuente=fuente_final, backend=backend_resuelto)
         cap = camera.cap
     except Exception as e:
         print(f"❌ Fallo al inicializar CameraSource: {e}", file=sys.stderr)

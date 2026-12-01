@@ -133,7 +133,7 @@ class Track:
         return self.frames_perdida == 0
     
     def _kalman_predict(self, dt: float = 1.0) -> Tuple[float, float]:
-        """Predice la próxima posición usando el filtro de Kalman.
+        """Predice la próxima posición usando el filtro de Kalman y ACTUALIZA el estado interno.
         
         Returns:
             (x_pred, y_pred): Posición predicha
@@ -154,6 +154,10 @@ class Track:
         
         # Predicción de covarianza: P = F @ P @ F.T + Q
         P_pred = F @ self._kalman_P @ F.T + KALMAN_Q
+        
+        # ACTUALIZAR estado interno (corrección PH-09: antes no se asignaban)
+        self._kalman_x = x_pred
+        self._kalman_P = P_pred
         
         return float(x_pred[0]), float(x_pred[1])
     
@@ -276,9 +280,9 @@ class BallTracker:
             t = self._tracks[ti]
             t.frames_perdida += 1
             t.en_movimiento = False
-            # Kalman predict para frames perdidos (mantiene el estado actualizado)
+            # Kalman predict para frames perdidos (actualiza estado interno)
             if t._kalman_x is not None and t._kalman_P is not None:
-                t._kalman_predict(dt=1.0)  # Actualiza solo el estado interno
+                t._kalman_predict(dt=1.0)  # Actualiza estado y covarianza internos
             if t.frames_perdida > self.max_perdidas:
                 self.ultimas_perdidas.append(t)
                 del self._tracks[ti]

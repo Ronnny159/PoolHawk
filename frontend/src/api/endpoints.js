@@ -1,8 +1,10 @@
 // ---------------------------------------------------------------------------
-// CONTRATO con el backend (login y correccion de tiros).
+// CONTRATO con el backend (login, video, websocket, correccion de tiros).
 //
-// - LOGIN: confirmado con AuthController (develop): POST /api/v1/auth/login
-//   con { username, password } -> { token }. Credenciales de demo en el README.
+// - LOGIN: POST /api/v1/auth/login con { username, password } -> { token }
+// - VIDEO UPLOAD: POST /api/v1/analysis/upload -> { filename, originalFilename, filePath, fileSize, message }
+// - VIDEO TOKEN: GET /api/v1/analysis/video/{filename}/token -> { filename, token, videoUrl, expiresInSeconds }
+// - MATCH WS TOKEN: GET /api/v1/matches/{id}/ws-token -> { matchId, token, expiresInSeconds }
 // - CORRECCION: PUT /api/v1/matches/{matchId}/events/last
 //   Requiere eventId con prefijo "CORRECCION:" y versionEsperada.
 // ---------------------------------------------------------------------------
@@ -16,6 +18,8 @@ export const ENDPOINTS = {
   login: '/auth/login',
   corregirTiro: (matchId) => `/matches/${matchId}/events/last`,
   uploadVideo: '/analysis/upload',
+  videoToken: (filename) => `/analysis/video/${filename}/token`,
+  matchWsToken: (matchId) => `/matches/${matchId}/ws-token`,
 }
 
 // Metodo HTTP de la correccion ('put', 'patch' o 'post')

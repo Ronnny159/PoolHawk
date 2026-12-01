@@ -126,7 +126,7 @@ class ConfigAgente:
             }, f, indent=2, ensure_ascii=False)
 
     def validar(self) -> None:
-        """Comprueba coherencia interna (resolución, claves conocidas y rangos)."""
+        """Comprueba coherencia interna (resolución, claves conocidas, rangos, ROI y troneras)."""
         if self.resolucion_referencia is not None and min(self.resolucion_referencia) <= 0:
             raise ErrorConfig("resolucion_referencia debe ser positiva")
         if (self.roi or self.troneras) and self.resolucion_referencia is None:
@@ -137,6 +137,22 @@ class ConfigAgente:
         for clave in self.clasificador:
             if clave not in _UMBRALES_CONFIGURABLES:
                 raise ErrorConfig(f"Umbral de clasificador desconocido: {clave}")
+        
+        # Validación geométrica PH-10: ROI dentro de los límites de la resolución
+        if self.roi is not None and self.resolucion_referencia is not None:
+            x, y, w, h = self.roi
+            ref_w, ref_h = self.resolucion_referencia
+            if x < 0 or y < 0 or w <= 0 or h <= 0:
+                raise ErrorConfig("ROI debe tener coordenadas no negativas y ancho/alto positivos")
+            if x + w > ref_w or y + h > ref_h:
+                raise ErrorConfig(f"ROI [{x},{y},{w},{h}] fuera de los límites de la resolución {ref_w}x{ref_h}")
+        
+        # Validación geométrica PH-10: Troneras dentro de los límites
+        if self.troneras and self.resolucion_referencia is not None:
+            ref_w, ref_h = self.resolucion_referencia
+            for nombre, (tx, ty) in self.troneras.items():
+                if tx < 0 or ty < 0 or tx > ref_w or ty > ref_h:
+                    raise ErrorConfig(f"Tronera '{nombre}' ({tx},{ty}) fuera de los límites {ref_w}x{ref_h}")
 
     # ------------------------------------------------------------------ uso
     def para_resolucion(self, ancho: int, alto: int) -> "ConfigAgente":
