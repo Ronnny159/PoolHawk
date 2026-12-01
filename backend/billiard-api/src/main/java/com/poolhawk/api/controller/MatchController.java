@@ -2,8 +2,10 @@ package com.poolhawk.api.controller;
 
 import com.poolhawk.api.dto.CrearPartidaRapidaRequest;
 import com.poolhawk.api.dto.CrearPartidaRequest;
+import com.poolhawk.api.dto.MatchTokenResponse;
 import com.poolhawk.api.dto.PartidaResponse;
 import com.poolhawk.api.mapper.PartidaMapper;
+import com.poolhawk.api.security.JwtService;
 import com.poolhawk.api.service.MatchService;
 import com.poolhawk.domain.match.Partida;
 import jakarta.validation.Valid;
@@ -23,10 +25,12 @@ public class MatchController {
 
     private final MatchService matchService;
     private final PartidaMapper mapper;
+    private final JwtService jwtService;
 
-    public MatchController(MatchService matchService, PartidaMapper mapper) {
+    public MatchController(MatchService matchService, PartidaMapper mapper, JwtService jwtService) {
         this.matchService = matchService;
         this.mapper = mapper;
+        this.jwtService = jwtService;
     }
 
     /**
@@ -75,5 +79,32 @@ public class MatchController {
         List<PartidaResponse> partidas = matchService.listarTodas()
             .stream().map(mapper::toResponse).toList();
         return ResponseEntity.ok(partidas);
+    }
+
+    /**
+     * Genera un token JWT para conexión WebSocket a una partida específica.
+     * El frontend debe llamar a esto después de crear/obtener una partida y antes de conectar WS.
+     * 
+     * @param id identificador de la partida
+     * @return token JWT con claim 'matchId' + expiración
+     */
+    @GetMapping("/{id}/ws-token")
+    public ResponseEntity<MatchTokenResponse> getWsToken(@PathVariable String id) {
+        // Verificar que la partida existe
+        Partida partida = matchService.buscar(id);
+        
+        // Obtener username del usuario autenticado (desde SecurityContext)
+        String username = org.springframework.security.core.context.SecurityContextHolder
+                .getContext().getAuthentication().getName();
+        
+        String token = jwtService.generateMatchToken(id, username);
+        
+        MatchTokenResponse response = new MatchTokenResponse(
+                id,
+                token,
+                24 * 60 * 60 // expiración en segundos (igual que JWT normal)
+        );
+        
+        return ResponseEntity.ok(response);
     }
 }

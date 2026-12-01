@@ -1,6 +1,8 @@
 package com.poolhawk.api.controller;
 
 import com.poolhawk.api.dto.VideoUploadResponse;
+import com.poolhawk.api.dto.VideoTokenResponse;
+import com.poolhawk.api.security.JwtService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.core.io.PathResource;
@@ -33,6 +35,11 @@ import java.util.UUID;
 public class VideoAnalysisController {
 
     private static final Path UPLOADS_DIR = Paths.get("uploads/videos").toAbsolutePath();
+    private final JwtService jwtService;
+
+    public VideoAnalysisController(JwtService jwtService) {
+        this.jwtService = jwtService;
+    }
 
     @PostMapping("/upload")
     public ResponseEntity<VideoUploadResponse> uploadVideo(
@@ -58,18 +65,28 @@ public class VideoAnalysisController {
             if (originalFilename == null || originalFilename.isBlank()) {
                 originalFilename = "video.mp4";
             }
-            String filename = UUID.randomUUID() + "_" + originalFilename;
+            // Extraer solo la extensión
+            String extension = "";
+            int dotIndex = originalFilename.lastIndexOf('.');
+            if (dotIndex > 0) {
+                extension = originalFilename.substring(dotIndex); // incluye el punto
+            } else {
+                extension = ".mp4";
+            }
+            // Nombre físico limpio: solo UUID + extensión
+            String physicalFilename = UUID.randomUUID() + extension;
 
             Files.createDirectories(UPLOADS_DIR);
 
-            Path filePath = UPLOADS_DIR.resolve(filename);
+            Path filePath = UPLOADS_DIR.resolve(physicalFilename);
             Files.copy(file.getInputStream(), filePath, StandardCopyOption.REPLACE_EXISTING);
 
             // Devolver URL accesible vía HTTP, no ruta absoluta del servidor
-            String videoUrl = "/api/v1/analysis/video/" + filename;
+            String videoUrl = "/api/v1/analysis/video/" + physicalFilename;
 
             VideoUploadResponse response = new VideoUploadResponse(
-                    filename,
+                    physicalFilename,
+                    originalFilename,
                     videoUrl,
                     file.getSize(),
                     "Video guardado exitosamente. Use el agente de visión para procesarlo."
@@ -82,14 +99,40 @@ public class VideoAnalysisController {
         }
     }
 
+    /**
+     * Genera un token JWT de corta duración (10 min) para que el agente de visión
+     * pueda acceder al video protegido. El agente lo usa como query param: ?token=xxx
+     */
+    @GetMapping("/video/{filename}/token")
+    public ResponseEntity<VideoTokenResponse> getVideoToken(@PathVariable String filename) {
+        // Validar que el archivo existe
+        Path filePath = UPLOADS_DIR.resolve(filename).normalize();
+        if (!filePath.startsWith(UPLOADS_DIR) || !Files.exists(filePath) || !Files.isRegularFile(filePath)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Video no encontrado");
+        }
+
+        String token = jwtService.generateVideoToken(filename);
+        String videoUrlWithToken = "/api/v1/analysis/video/" + filename + "?token=" + token;
+
+        VideoTokenResponse response = new VideoTokenResponse(
+                filename,
+                token,
+                videoUrlWithToken,
+                10 * 60 // expiración en segundos
+        );
+
+        return ResponseEntity.ok(response);
+    }
+
     @GetMapping("/video/{filename}")
     public ResponseEntity<Resource> serveVideo(
             @PathVariable String filename,
+            @RequestParam(value = "token", required = false) String token,
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        // Validación básica de seguridad: solo nombres de archivo alfanuméricos + _ . -
-        if (!filename.matches("^[a-f0-9\\-_]+\\.(mp4|webm|avi|mov|mkv)$")) {
+        // Validación básica de seguridad: solo nombres de archivo UUID + extensión
+        if (!filename.matches("^[a-f0-9\\-]+\\.(mp4|webm|avi|mov|mkv)$")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nombre de archivo inválido");
         }
 
@@ -102,6 +145,13 @@ public class VideoAnalysisController {
 
         if (!Files.exists(filePath) || !Files.isRegularFile(filePath)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Video no encontrado");
+        }
+
+        // Validar token si se proporciona (para agente de visión)
+        if (token != null && !token.isBlank()) {
+            if (!jwtService.validateVideoToken(token, filename)) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Token de video inválido o expirado");
+            }
         }
 
         try {

@@ -48,6 +48,8 @@ services:
       ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:?Define ADMIN_INITIAL_PASSWORD en el archivo .env}
     ports:
       - "8080:8080"
+    volumes:
+      - poolhawk_videos:/app/uploads/videos
     deploy:
       resources:
         limits:
@@ -94,6 +96,7 @@ services:
 
 volumes:
   poolhawk_data:
+  poolhawk_videos:
 
 networks:
   backend-net:

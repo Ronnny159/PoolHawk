@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.UUID;
 
 @Service
 public class JwtService {
@@ -23,6 +24,9 @@ public class JwtService {
 
     @Value("${jwt.expiration:86400000}")
     private long expiration;
+
+    // Token de video: 10 minutos
+    private static final long VIDEO_TOKEN_EXPIRATION_MS = 10 * 60 * 1000;
 
     private SecretKey signingKey;
     private boolean initialized = false;
@@ -58,6 +62,45 @@ public class JwtService {
                 .compact();
     }
 
+    /**
+     * Genera un token JWT de corta duración (10 min) para acceso a un video específico.
+     * Incluye claim 'video_access' con el nombre del archivo (UUID.ext).
+     * El agente de visión usa este token como query param: ?token=xxx
+     */
+    public String generateVideoToken(String filename) {
+        if (!initialized) {
+            throw new IllegalStateException("JWT Service no inicializado: JWT_SECRET no configurado");
+        }
+        return Jwts.builder()
+                .subject("video-agent")
+                .claim("video_access", filename)
+                .claim("type", "video_access")
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + VIDEO_TOKEN_EXPIRATION_MS))
+                .id(UUID.randomUUID().toString())
+                .signWith(getSigningKey())
+                .compact();
+    }
+
+    /**
+     * Genera un token JWT para una partida específica (WebSocket).
+     * Incluye claim 'matchId' para aislamiento de sesiones.
+     */
+    public String generateMatchToken(String matchId, String username) {
+        if (!initialized) {
+            throw new IllegalStateException("JWT Service no inicializado: JWT_SECRET no configurado");
+        }
+        return Jwts.builder()
+                .subject(username)
+                .claim("matchId", matchId)
+                .claim("type", "match_access")
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + expiration))
+                .id(UUID.randomUUID().toString())
+                .signWith(getSigningKey())
+                .compact();
+    }
+
     public boolean validateToken(String token) {
         if (!initialized) {
             return false;
@@ -65,6 +108,23 @@ public class JwtService {
         try {
             Jwts.parser().verifyWith(getSigningKey()).build().parseSignedClaims(token);
             return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Valida un token de acceso a video y verifica que coincida con el filename esperado.
+     */
+    public boolean validateVideoToken(String token, String expectedFilename) {
+        if (!initialized) {
+            return false;
+        }
+        try {
+            Claims claims = Jwts.parser().verifyWith(getSigningKey()).build().parseSignedClaims(token).getPayload();
+            String type = claims.get("type", String.class);
+            String filename = claims.get("video_access", String.class);
+            return "video_access".equals(type) && expectedFilename.equals(filename);
         } catch (Exception e) {
             return false;
         }
