@@ -122,7 +122,6 @@ def evaluar_fuente(fuente: str, ruta_esperado: str, config: ConfigDetector, tole
     with open(ruta_esperado, encoding="utf-8") as f:
         anotado = {int(k): v for k, v in json.load(f)["frames"].items()}
     camera = CameraSource(fuente)
-    camera.abrir()
     cap = camera.cap
     ancho = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 640
     detector = BallDetector(config.escalada(ancho))
@@ -136,19 +135,18 @@ def evaluar_fuente(fuente: str, ruta_esperado: str, config: ConfigDetector, tole
             if indice >= max(anotado, default=0):
                 break
     finally:
-        camera.cerrar()
+        camera.release()
     return evaluar_detecciones(detectado, esperado, tolerancia)
 
 def _frame_de(fuente: str, indice: int = 0) -> np.ndarray:
     camera = CameraSource(fuente)
-    camera.abrir()
     cap = camera.cap
     try:
         for i, frame in enumerate(leer_frames(cap, 0)):
             if i >= indice:
                 return frame
     finally:
-        camera.cerrar()
+        camera.release()
     raise RuntimeError(f"La fuente tiene menos de {indice + 1} fotogramas")
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -201,7 +199,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             else:
                 print(f"--roi {x},{y},{w},{h}")
         elif args.cmd == "diagnostico":
-            cap = CameraSource(args.source).abrir()
+            camera = CameraSource(args.source)
+            cap = camera.cap
             ancho = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 640
             alto = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 480
             try:
@@ -215,7 +214,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 
                 informe = diagnosticar(leer_frames(cap, args.max_frames), BallDetector(detector_cfg), args.bolas_esperadas)
             finally:
-                cap.release()
+                camera.release()
             print(json.dumps(informe, indent=2, ensure_ascii=False))
         else:
             metricas = evaluar_fuente(args.source, args.esperado, ConfigDetector())
