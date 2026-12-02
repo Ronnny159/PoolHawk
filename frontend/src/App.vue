@@ -9,7 +9,7 @@ import LoginView from './components/LoginView.vue'
 import CorrectionModal from './components/CorrectionModal.vue'
 import VideoAnalysisConfig from './components/VideoAnalysisConfig.vue'
 import { AUTH_REQUERIDA } from './api/endpoints'
-import { obtenerPartida } from './api/matches'
+import { obtenerPartida, obtenerMatchWsToken } from './api/matches'
 import { toast } from './utils/toast'
 
 const tokenGuardado = localStorage.getItem('token')
@@ -89,34 +89,43 @@ const volverAlLobby = () => {
   }
 }
 
-const conectarWebSocket = () => {
+const conectarWebSocket = async () => {
+  if (!partidaActual.value) return
+  
   if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return
 
-  // Construir la URL del WebSocket.
-  // - Si VITE_API_BASE_URL apunta a un backend externo (host distinto al de la página),
-  //   se usa ese host directamente.
-  // - En cualquier otro caso (frontend servido por nginx en :80 o Vite dev), se conecta
-  //   al MISMO host/puerto que sirve la página, para que nginx (location /ws/) o el proxy
-  //   de Vite reenvíen el handshake al backend. Esto evita problemas de CORS/origin.
-  const apiBase = import.meta.env.VITE_API_BASE_URL
+  // Construir la URL del WebSocket apuntando DIRECTAMENTE al backend (puerto 8080).
+  // El frontend (Vite:5173 o nginx:80) NO debe proxyfear el WS; el backend expone WS en :8080/ws.
+  const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080'
   const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-
+  
+  // Extraer host:puerto del apiBase (ej: "localhost:8080")
   let wsHost
-  if (apiBase) {
-    const apiHost = new URL(apiBase, window.location.origin).host
-    // Solo usar el host del backend si es diferente al de la página (backend externo)
-    wsHost = (apiHost !== window.location.host) ? apiHost : window.location.host
-  } else {
-    wsHost = window.location.host
+  try {
+    const parsed = new URL(apiBase)
+    wsHost = parsed.host // incluye puerto si no es 80/443
+  } catch (e) {
+    console.warn('VITE_API_BASE_URL inválido, usando localhost:8080', e)
+    wsHost = 'localhost:8080'
+  }
+
+  // Obtener token específico de WebSocket para esta partida (con claim matchId)
+  let wsToken = ''
+  try {
+    const wsTokenData = await obtenerMatchWsToken(partidaActual.value.id)
+    wsToken = wsTokenData.token
+  } catch (error) {
+    console.warn('No se pudo obtener token WS específico, usando token general:', error)
+    wsToken = token.value || ''
   }
 
   // Incluir token en la URL del WebSocket para autenticación
   let wsUrl = `${wsProtocol}//${wsHost}/ws/matches`
-  if (token.value) {
-    wsUrl += `?token=${encodeURIComponent(token.value)}`
+  if (wsToken) {
+    wsUrl += `?token=${encodeURIComponent(wsToken)}`
   }
 
-  console.log('🔌 Conectando WebSocket a:', wsUrl)
+  console.log('🔌 Conectando WebSocket a:', wsUrl, '(apiBase:', apiBase, ')')
   socket = new WebSocket(wsUrl)
   
   socket.onmessage = (event) => {

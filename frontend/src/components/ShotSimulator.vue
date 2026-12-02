@@ -21,21 +21,33 @@ const avisarResultado = (resultado, fueReintento) => {
 }
 
 /**
- * Determina la bola objetivo según el equipo del jugador actual.
- * Convención: Equipo A → bola 1 (lisas 1-7), Equipo B → bola 9 (rayadas 9-15)
+ * Determina la bola objetivo según el equipo del jugador actual,
+ * eligiendo SOLO entre las bolas que siguen en la mesa.
+ * Convención: Equipo A → lisas (1-7), Equipo B → rayadas (9-15).
+ * Si no quedan bolas del grupo, devuelve null (tiro sin primera bola válida).
  */
 const obtenerBolaObjetivo = () => {
-  const todosLosJugadores = [...props.partida.equipoA, ...props.partida.equipoB]
+  const todosLosJugadores = [...(props.partida.equipoA || []), ...(props.partida.equipoB || [])]
   const jugadorActual = todosLosJugadores.find(j => j.id === props.partida.jugadorActualId)
-  
+
   if (!jugadorActual) {
-    // Fallback: si no se encuentra, usar bola 1
     console.warn('Jugador actual no encontrado en equipos, usando bola 1 por defecto')
     return 1
   }
-  
-  const esEquipoA = props.partida.equipoA.some(j => j.id === jugadorActual.id)
-  return esEquipoA ? 1 : 9
+
+  const esEquipoA = (props.partida.equipoA || []).some(j => j.id === jugadorActual.id)
+  const enMesa = props.partida.bolasEnMesa || []
+  const grupo = esEquipoA ? [1, 2, 3, 4, 5, 6, 7] : [9, 10, 11, 12, 13, 14, 15]
+
+  // Preferir una bola del grupo que siga en la mesa.
+  const disponible = grupo.find(n => enMesa.includes(n))
+  if (disponible !== undefined) return disponible
+
+  // Fallback: si bolasEnMesa no viene informada, usar la primera del grupo.
+  if (enMesa.length === 0) return grupo[0]
+
+  // No quedan bolas del grupo en la mesa.
+  return null
 }
 
 const simularTiro = async (tipo) => {
@@ -46,6 +58,11 @@ const simularTiro = async (tipo) => {
     if (!jugadorId) throw new Error('Jugador actual no encontrado (falta jugadorActualId)')
 
     const bolaObjetivo = obtenerBolaObjetivo()
+    
+    // Si no quedan bolas del grupo, el tiro es automáticamente un fallo (sin primeraBolaTocada válida)
+    if (bolaObjetivo === null) {
+      toast.warning('No quedan bolas de tu grupo en la mesa. El tiro se registrará como fallo.')
+    }
     
     // IMPORTANTE: eventId generado UNA SOLA VEZ por tiro. Todos los reintentos
     // del bucle comparten el mismo eventId (idempotencia transparente).
@@ -66,12 +83,15 @@ const simularTiro = async (tipo) => {
     } else if (tipo === 'LEGAL') {
       payload.primeraBolaTocada = bolaObjetivo
     } else if (tipo === 'EMBOLSÓ') {
+      if (bolaObjetivo === null) {
+        throw new Error('No se puede embolsar: no quedan bolas de tu grupo en la mesa.')
+      }
       payload.primeraBolaTocada = bolaObjetivo
       payload.bolasEmbolsadas = [bolaObjetivo]
       payload.troneras = ['TOP_LEFT']
     }
 
-    console.log(`Simulando tiro para jugador ${jugadorId} con bola objetivo ${bolaObjetivo} (Equipo ${bolaObjetivo === 1 ? 'A (Lisas)' : 'B (Rayadas)'})`, payload)
+    console.log(`Simulando tiro para jugador ${jugadorId} con bola objetivo ${bolaObjetivo} (Equipo ${bolaObjetivo === 1 ? 'A (Lisas)' : bolaObjetivo === 9 ? 'B (Rayadas)' : 'sin bolas'})`, payload)
 
     let exito = false
     let intentos = 0
@@ -86,6 +106,8 @@ const simularTiro = async (tipo) => {
         exito = true
       } catch (error) {
         const status = error.response?.status
+        const backendMessage = error.response?.data?.message
+        console.error('❌ Error registrando tiro:', { status, backendMessage, payload })
         const esErrorRed = !error.response || status >= 500
 
         // Si el backend devuelve 400 (ej. "La bola ya fue embolsada"), no reintentamos
@@ -104,9 +126,10 @@ const simularTiro = async (tipo) => {
       throw new Error('No se pudo registrar el tiro tras múltiples intentos.')
     }
   } catch (error) {
-    console.error('Error al registrar tiro:', error)
-    const mensaje = error.response?.data?.message || error.message
-    toast.error('Error: ' + mensaje)
+    const status = error.response?.status
+    const backendMessage = error.response?.data?.message || error.message
+    console.error('💥 Error final registrando tiro:', { status, backendMessage, error: error.message })
+    toast.error(`Error ${status || ''}: ${backendMessage}`)
   } finally {
     cargando.value = false
   }

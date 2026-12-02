@@ -54,3 +54,15 @@ export const registrarTiro = async (matchId, tiro) => {
   const response = await http.post(`/matches/${matchId}/events`, tiro)
   return response.data
 }
+
+/**
+ * Obtiene un token JWT específico para conexión WebSocket a una partida.
+ * El token incluye claim 'matchId' para aislamiento de sesiones.
+ * 
+ * @param {string} matchId - UUID de la partida.
+ * @returns {Promise} Promesa con { matchId, token, expiresInSeconds }
+ */
+export const obtenerMatchWsToken = async (matchId) => {
+  const response = await http.get(`/matches/${matchId}/ws-token`)
+  return response.data
+}
